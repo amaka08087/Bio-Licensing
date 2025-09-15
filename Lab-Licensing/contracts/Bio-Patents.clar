@@ -16,6 +16,7 @@
 (define-constant ERR-INVALID-CATEGORY (err u111))
 (define-constant ERR-COMPLIANCE-VIOLATION (err u112))
 (define-constant ERR-LIST-FULL (err u113))
+(define-constant ERR-INVALID-INPUT (err u114))
 
 ;; Validation Constants
 (define-constant MIN-ROYALTY-RATE u0)
@@ -127,6 +128,34 @@
 
 (define-private (is-valid-fee (fee uint))
   (>= fee MIN-LICENSE-FEE)
+)
+
+(define-private (is-valid-string-ascii-64 (input (string-ascii 64)))
+  (> (len input) u0)
+)
+
+(define-private (is-valid-string-ascii-100 (input (string-ascii 100)))
+  (> (len input) u0)
+)
+
+(define-private (is-valid-string-ascii-500 (input (string-ascii 500)))
+  (> (len input) u0)
+)
+
+(define-private (is-valid-string-ascii-1000 (input (string-ascii 1000)))
+  (> (len input) u0)
+)
+
+(define-private (is-valid-license-id (license-id uint))
+  (and (> license-id u0) (< license-id (var-get next-license-id)))
+)
+
+(define-private (is-valid-compliance-score (score uint))
+  (<= score u100)
+)
+
+(define-private (is-valid-principal (user principal))
+  (not (is-eq user 'SP000000000000000000002Q6VF78))
 )
 
 (define-private (get-current-time)
@@ -248,7 +277,14 @@
         (current-time (get-current-time))
         (expires-at (+ current-time duration)))
     
-    ;; Validation
+    ;; Input validation
+    (asserts! (is-valid-string-ascii-64 innovation-hash) ERR-INVALID-INPUT)
+    (asserts! (is-valid-string-ascii-100 title) ERR-INVALID-INPUT)
+    (asserts! (is-valid-string-ascii-500 description) ERR-INVALID-INPUT)
+    (asserts! (is-valid-string-ascii-1000 technical-specs) ERR-INVALID-INPUT)
+    (asserts! (is-valid-string-ascii-500 regulatory-info) ERR-INVALID-INPUT)
+    
+    ;; Business logic validation
     (asserts! (is-valid-category category) ERR-INVALID-CATEGORY)
     (asserts! (is-valid-royalty-rate royalty-rate) ERR-INVALID-PERCENTAGE)
     (asserts! (is-valid-fee license-fee) ERR-INSUFFICIENT-PAYMENT)
@@ -258,7 +294,7 @@
     ;; Process payment
     (try! (stx-transfer? license-fee tx-sender (as-contract tx-sender)))
     
-    ;; Create license record
+    ;; Create license record with validated data
     (map-set licenses
              { license-id: license-id }
              {
@@ -275,7 +311,7 @@
                compliance-score: u100
              })
     
-    ;; Set metadata
+    ;; Set metadata with validated data
     (map-set license-metadata
              { license-id: license-id }
              {
@@ -303,6 +339,9 @@
         (platform-fee (calculate-platform-fee royalty-amount))
         (licensor-payment (- royalty-amount platform-fee)))
     
+    ;; Input validation
+    (asserts! (is-valid-license-id license-id) ERR-INVALID-LICENSE-ID)
+    
     ;; Validate license is active
     (asserts! (is-license-active (some license-data)) ERR-LICENSE-EXPIRED)
     (asserts! (is-eq tx-sender (get licensee license-data)) ERR-UNAUTHORIZED-ACCESS)
@@ -324,6 +363,9 @@
 
 (define-public (suspend-license (license-id uint))
   (let ((license-data (unwrap! (get-license license-id) ERR-LICENSE-NOT-FOUND)))
+    ;; Input validation
+    (asserts! (is-valid-license-id license-id) ERR-INVALID-LICENSE-ID)
+    
     (asserts! (or (is-contract-owner tx-sender) 
                   (is-compliance-officer tx-sender)
                   (is-eq tx-sender (get licensor license-data))) ERR-UNAUTHORIZED-ACCESS)
@@ -338,6 +380,9 @@
 
 (define-public (reactivate-license (license-id uint))
   (let ((license-data (unwrap! (get-license license-id) ERR-LICENSE-NOT-FOUND)))
+    ;; Input validation
+    (asserts! (is-valid-license-id license-id) ERR-INVALID-LICENSE-ID)
+    
     (asserts! (is-eq (get status license-data) STATUS-SUSPENDED) ERR-INVALID-LICENSE-ID)
     (asserts! (or (is-contract-owner tx-sender) 
                   (is-compliance-officer tx-sender)
@@ -354,8 +399,12 @@
 
 (define-public (update-compliance-score (license-id uint) (new-score uint) (notes (string-ascii 500)))
   (let ((license-data (unwrap! (get-license license-id) ERR-LICENSE-NOT-FOUND)))
+    ;; Input validation
+    (asserts! (is-valid-license-id license-id) ERR-INVALID-LICENSE-ID)
+    (asserts! (is-valid-compliance-score new-score) ERR-INVALID-PERCENTAGE)
+    (asserts! (is-valid-string-ascii-500 notes) ERR-INVALID-INPUT)
+    
     (asserts! (is-compliance-officer tx-sender) ERR-UNAUTHORIZED-ACCESS)
-    (asserts! (<= new-score u100) ERR-INVALID-PERCENTAGE)
     
     ;; Update license compliance score
     (map-set licenses
@@ -376,6 +425,9 @@
 
 (define-public (transfer-license (license-id uint) (new-licensee principal))
   (let ((license-data (unwrap! (get-license license-id) ERR-LICENSE-NOT-FOUND)))
+    ;; Input validation
+    (asserts! (is-valid-license-id license-id) ERR-INVALID-LICENSE-ID)
+    
     (asserts! (is-eq tx-sender (get licensee license-data)) ERR-UNAUTHORIZED-ACCESS)
     (asserts! (is-license-active (some license-data)) ERR-LICENSE-EXPIRED)
     (asserts! (not (is-eq new-licensee (get licensee license-data))) ERR-INVALID-PRINCIPAL)
@@ -396,8 +448,11 @@
   (let ((license-data (unwrap! (get-license license-id) ERR-LICENSE-NOT-FOUND))
         (extension-fee (/ (get license-fee license-data) u2))) ;; 50% of original fee
     
-    (asserts! (is-eq tx-sender (get licensee license-data)) ERR-UNAUTHORIZED-ACCESS)
+    ;; Input validation
+    (asserts! (is-valid-license-id license-id) ERR-INVALID-LICENSE-ID)
     (asserts! (is-valid-duration additional-duration) ERR-INVALID-DURATION)
+    
+    (asserts! (is-eq tx-sender (get licensee license-data)) ERR-UNAUTHORIZED-ACCESS)
     (asserts! (is-license-active (some license-data)) ERR-LICENSE-EXPIRED)
     
     ;; Process extension fee
@@ -427,6 +482,8 @@
 (define-public (set-compliance-officer (new-officer principal))
   (begin
     (asserts! (is-contract-owner tx-sender) ERR-UNAUTHORIZED-ACCESS)
+    ;; Validate the new officer principal is valid
+    (asserts! (is-valid-principal new-officer) ERR-INVALID-PRINCIPAL)
     (var-set compliance-officer new-officer)
     (ok true)
   )
@@ -434,6 +491,9 @@
 
 (define-public (emergency-pause-license (license-id uint))
   (let ((license-data (unwrap! (get-license license-id) ERR-LICENSE-NOT-FOUND)))
+    ;; Input validation
+    (asserts! (is-valid-license-id license-id) ERR-INVALID-LICENSE-ID)
+    
     (asserts! (is-contract-owner tx-sender) ERR-UNAUTHORIZED-ACCESS)
     
     (map-set licenses
